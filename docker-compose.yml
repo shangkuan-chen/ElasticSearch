@@ -1,0 +1,181 @@
+services:
+  es-init:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.2.0
+    container_name: es-init
+    user: "0"
+    command: >
+      bash -c '
+        set -euo pipefail
+        export PATH="$PATH:/usr/share/elasticsearch/jdk/bin"
+        CERT_DIR=/usr/share/elasticsearch/config/certs
+        CA_P12=$${CERT_DIR}/elastic-stack-ca.p12
+        CA_PEM=$${CERT_DIR}/elastic-stack-ca.crt
+        NODE_P12=$${CERT_DIR}/elastic-certificates.p12
+        mkdir -p "$${CERT_DIR}"
+
+        if [ ! -f "$${CA_P12}" ] || [ ! -f "$${CA_PEM}" ]; then
+          echo "Generating elastic-stack-ca.p12"
+          rm -f "$${CA_P12}" "$${CA_PEM}"
+          bin/elasticsearch-certutil ca \
+            --silent \
+            --out "$${CA_P12}" \
+            --pass "${ELASTIC_CERTS_PASSWORD}"
+
+          echo "Exporting elastic-stack-ca.crt"
+          keytool -exportcert \
+            -rfc \
+            -keystore "$${CA_P12}" \
+            -storetype PKCS12 \
+            -storepass "${ELASTIC_CERTS_PASSWORD}" \
+            -alias elastic-stack-ca \
+            -file "$${CA_PEM}" || keytool -exportcert \
+            -rfc \
+            -keystore "$${CA_P12}" \
+            -storetype PKCS12 \
+            -storepass "${ELASTIC_CERTS_PASSWORD}" \
+            -alias ca \
+            -file "$${CA_PEM}"
+        fi
+
+        echo "Generating elastic-certificates.p12"
+        rm -f "$${NODE_P12}"
+        bin/elasticsearch-certutil cert \
+          --silent \
+          --ca "$${CA_P12}" \
+          --ca-pass "${ELASTIC_CERTS_PASSWORD}" \
+          --out "$${NODE_P12}" \
+          --name elastic-transport \
+          --dns es01 \
+          --dns es02 \
+          --dns es03 \
+          --dns localhost \
+          --ip 127.0.0.1 \
+          --pass "${ELASTIC_CERTS_PASSWORD}"
+
+        chown -R 1000:0 "$${CERT_DIR}"
+      '
+    environment:
+      - ELASTIC_CERTS_PASSWORD=${ELASTIC_CERTS_PASSWORD:?set in .env}
+    volumes:
+      - ./volumes/es-init/certs:/usr/share/elasticsearch/config/certs
+    networks:
+      - elastic
+
+  es01:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.2.0
+    container_name: es01
+    depends_on:
+      - es-init
+    environment:
+      - node.name=es01
+      - cluster.name=${ELASTIC_CLUSTER_NAME:-elk-cluster}
+      - discovery.seed_hosts=es02,es03
+      - cluster.initial_master_nodes=es01,es02,es03
+      - bootstrap.memory_lock=true
+      - xpack.security.enabled=true
+      - xpack.security.enrollment.enabled=false
+      - xpack.security.http.ssl.enabled=false
+      - xpack.security.transport.ssl.enabled=true
+      - xpack.security.transport.ssl.verification_mode=certificate
+      - xpack.security.transport.ssl.keystore.path=/usr/share/elasticsearch/config/certs/elastic-certificates.p12
+      - xpack.security.transport.ssl.keystore.password=${ELASTIC_CERTS_PASSWORD:?set in .env}
+      - xpack.security.transport.ssl.certificate_authorities=/usr/share/elasticsearch/config/certs/elastic-stack-ca.crt
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD:?set in .env}
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    volumes:
+      - ./volumes/es01/data:/usr/share/elasticsearch/data
+      - ./volumes/es-init/certs:/usr/share/elasticsearch/config/certs
+    ports:
+      - "9200:9200"
+    networks:
+      - elastic
+
+  es02:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.2.0
+    container_name: es02
+    depends_on:
+      - es-init
+    environment:
+      - node.name=es02
+      - cluster.name=${ELASTIC_CLUSTER_NAME:-elk-cluster}
+      - discovery.seed_hosts=es01,es03
+      - cluster.initial_master_nodes=es01,es02,es03
+      - bootstrap.memory_lock=true
+      - xpack.security.enabled=true
+      - xpack.security.enrollment.enabled=false
+      - xpack.security.http.ssl.enabled=false
+      - xpack.security.transport.ssl.enabled=true
+      - xpack.security.transport.ssl.verification_mode=certificate
+      - xpack.security.transport.ssl.keystore.path=/usr/share/elasticsearch/config/certs/elastic-certificates.p12
+      - xpack.security.transport.ssl.keystore.password=${ELASTIC_CERTS_PASSWORD:?set in .env}
+      - xpack.security.transport.ssl.certificate_authorities=/usr/share/elasticsearch/config/certs/elastic-stack-ca.crt
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD:?set in .env}
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    volumes:
+      - ./volumes/es02/data:/usr/share/elasticsearch/data
+      - ./volumes/es-init/certs:/usr/share/elasticsearch/config/certs
+    networks:
+      - elastic
+
+  es03:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.2.0
+    container_name: es03
+    depends_on:
+      - es-init
+    environment:
+      - node.name=es03
+      - cluster.name=${ELASTIC_CLUSTER_NAME:-elk-cluster}
+      - discovery.seed_hosts=es01,es02
+      - cluster.initial_master_nodes=es01,es02,es03
+      - bootstrap.memory_lock=true
+      - xpack.security.enabled=true
+      - xpack.security.enrollment.enabled=false
+      - xpack.security.http.ssl.enabled=false
+      - xpack.security.transport.ssl.enabled=true
+      - xpack.security.transport.ssl.verification_mode=certificate
+      - xpack.security.transport.ssl.keystore.path=/usr/share/elasticsearch/config/certs/elastic-certificates.p12
+      - xpack.security.transport.ssl.keystore.password=${ELASTIC_CERTS_PASSWORD:?set in .env}
+      - xpack.security.transport.ssl.certificate_authorities=/usr/share/elasticsearch/config/certs/elastic-stack-ca.crt
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD:?set in .env}
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    volumes:
+      - ./volumes/es03/data:/usr/share/elasticsearch/data
+      - ./volumes/es-init/certs:/usr/share/elasticsearch/config/certs
+    networks:
+      - elastic
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:9.2.0
+    container_name: kibana
+    depends_on:
+      - es01
+      - es02
+      - es03
+    environment:
+      - ELASTICSEARCH_HOSTS=["http://es01:9200","http://es02:9200","http://es03:9200"]
+      - ELASTICSEARCH_USERNAME=kibana_system
+      - ELASTICSEARCH_PASSWORD=${KIBANA_SYSTEM_PASSWORD:?set in .env}
+      - XPACK_SECURITY_ENABLED=true
+      - XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY=${KIBANA_ENCRYPTION_KEY:?set in .env}
+      - XPACK_SECURITY_ENCRYPTIONKEY=${KIBANA_SECURITY_KEY:?set in .env}
+      - XPACK_REPORTING_ENCRYPTIONKEY=${KIBANA_REPORTING_KEY:?set in .env}
+    ports:
+      - "5601:5601"
+    networks:
+      - elastic
+
+networks:
+  elastic:
+    driver: bridge
